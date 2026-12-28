@@ -86,7 +86,7 @@ func (db *DB) flushMem(imm *memtable.SkipList, logNum uint64) error {
 		os.Remove(path)
 		return err
 	}
-	r, err := sstable.Open(path)
+	r, err := sstable.OpenWith(path, db.readerOptions(num))
 	if err != nil {
 		os.Remove(path)
 		return err
@@ -108,7 +108,7 @@ func (db *DB) flushMem(imm *memtable.SkipList, logNum uint64) error {
 	}
 
 	db.mu.Lock()
-	err = db.installLocked(db.man.State(), map[uint64]*table{num: {meta: meta, r: r, path: path}})
+	err = db.installLocked(db.man.State(), map[uint64]*table{num: {meta: meta, r: r, path: path, onDelete: db.deleteHook(num)}})
 	if err == nil {
 		db.imm = nil
 		db.stats.Flushes++

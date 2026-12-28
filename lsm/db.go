@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/VegetableDev0701/hello-go/internal/cache"
+	"github.com/VegetableDev0701/hello-go/internal/kv"
 	"github.com/VegetableDev0701/hello-go/internal/manifest"
 	"github.com/VegetableDev0701/hello-go/internal/memtable"
 	"github.com/VegetableDev0701/hello-go/internal/sstable"
@@ -33,6 +35,7 @@ type DB struct {
 	compacting bool
 	memSeed    int64
 
+	blocks     *cache.Cache[[]kv.Entry]
 	compactPtr [manifest.NumLevels][]byte
 	manEdits   int
 	stats      Stats
@@ -48,6 +51,9 @@ type Stats struct {
 	LevelFiles   [manifest.NumLevels]int
 	LevelBytes   [manifest.NumLevels]int64
 	MemBytes     int
+	// Block cache counters (all zero when the cache is disabled).
+	CacheHits, CacheMisses, CacheEvictions uint64
+	CacheBytes                             int64
 }
 
 func tableFileName(num uint64) string { return fmt.Sprintf("%08d.sst", num) }
@@ -82,6 +88,9 @@ func openLocked(dir string, opts Options, lock *dirLock) (*DB, error) {
 	state := man.State()
 
 	db := &DB{dir: dir, opts: opts, lock: lock, man: man, mem: memtable.NewSkipList(1), memSeed: 1}
+	if opts.BlockCacheBytes > 0 {
+		db.blocks = cache.New[[]kv.Entry](opts.BlockCacheBytes)
+	}
 	db.cond = sync.NewCond(&db.mu)
 
 	// Open every table the manifest names and drop files it does not.
@@ -90,13 +99,13 @@ func openLocked(dir string, opts Options, lock *dirLock) (*DB, error) {
 	for level := range state.Levels {
 		for _, meta := range state.Levels[level] {
 			path := filepath.Join(tablesDir, tableFileName(meta.Num))
-			r, err := sstable.Open(path)
+			r, err := sstable.OpenWith(path, db.readerOptions(meta.Num))
 			if err != nil {
 				man.Close()
 				closeVersionTables(ver)
 				return nil, fmt.Errorf("lsm: open table %d: %w", meta.Num, err)
 			}
-			t := &table{meta: meta, r: r, path: path, refs: 1}
+			t := &table{meta: meta, r: r, path: path, refs: 1, onDelete: db.deleteHook(meta.Num)}
 			ver.levels[level] = append(ver.levels[level], t)
 			known[meta.Num] = true
 		}
@@ -133,6 +142,19 @@ func openLocked(dir string, opts Options, lock *dirLock) (*DB, error) {
 	db.wg.Add(1)
 	go db.background()
 	return db, nil
+}
+
+// readerOptions attaches a table to the shared block cache.
+func (db *DB) readerOptions(num uint64) sstable.ReaderOptions {
+	return sstable.ReaderOptions{Cache: db.blocks, FileID: num}
+}
+
+// deleteHook drops a table's cached blocks when its file is removed.
+func (db *DB) deleteHook(num uint64) func() {
+	if db.blocks == nil {
+		return nil
+	}
+	return func() { db.blocks.RemoveFile(num) }
 }
 
 func closeVersionTables(v *version) {
@@ -392,6 +414,10 @@ func (db *DB) Stats() Stats {
 		s.LevelBytes[l] = db.cur.levelBytes(l)
 	}
 	s.MemBytes = db.mem.ApproxSize()
+	if db.blocks != nil {
+		cs := db.blocks.Stats()
+		s.CacheHits, s.CacheMisses, s.CacheEvictions, s.CacheBytes = cs.Hits, cs.Misses, cs.Evictions, cs.Used
+	}
 	return s
 }
 

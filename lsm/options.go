@@ -48,6 +48,9 @@ type Options struct {
 	WALSegmentSize int64
 	// DisableAutoCompaction stops background compaction (flushes still run).
 	DisableAutoCompaction bool
+	// BlockCacheBytes sizes the cache of decoded sstable blocks. Default 32 MiB;
+	// a negative value disables the cache.
+	BlockCacheBytes int64
 	// DisableCompression stores sstable data blocks uncompressed. By default
 	// blocks are LZ compressed when that saves space.
 	DisableCompression bool
@@ -87,6 +90,9 @@ func (o *Options) fill() {
 	}
 	if o.WALSegmentSize <= 0 {
 		o.WALSegmentSize = 8 << 20
+	}
+	if o.BlockCacheBytes == 0 {
+		o.BlockCacheBytes = 32 << 20
 	}
 }
 

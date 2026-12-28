@@ -96,11 +96,11 @@ func (db *DB) runCompaction(c *compaction) error {
 	var expected int
 	l0 := c.inputs[0]
 	for i := len(l0) - 1; i >= 0; i-- { // newest first
-		its = append(its, l0[i].r.NewIterator(nil))
+		its = append(its, l0[i].r.NewScanIterator(nil))
 		expected += int(l0[i].meta.Entries)
 	}
 	for _, t := range c.inputs[1] {
-		its = append(its, t.r.NewIterator(nil))
+		its = append(its, t.r.NewScanIterator(nil))
 		expected += int(t.meta.Entries)
 	}
 	lo, hi := c.keyRange()
@@ -130,7 +130,7 @@ func (db *DB) runCompaction(c *compaction) error {
 			return err
 		}
 		w = nil
-		r, err := sstable.Open(wPath)
+		r, err := sstable.OpenWith(wPath, db.readerOptions(wNum))
 		if err != nil {
 			os.Remove(wPath)
 			return err
@@ -141,7 +141,7 @@ func (db *DB) runCompaction(c *compaction) error {
 				Smallest: append([]byte(nil), r.Smallest()...),
 				Largest:  append([]byte(nil), r.Largest()...),
 			},
-			r: r, path: wPath,
+			r: r, path: wPath, onDelete: db.deleteHook(wNum),
 		})
 		return nil
 	}

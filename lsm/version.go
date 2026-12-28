@@ -18,6 +18,8 @@ type table struct {
 	path     string
 	refs     int
 	obsolete bool
+	// onDelete runs when an obsolete table's file is removed.
+	onDelete func()
 }
 
 // version is an immutable snapshot of the tree shape. Readers hold a
@@ -115,6 +117,9 @@ func (v *version) release() {
 				t.r.Close()
 				if t.obsolete {
 					os.Remove(t.path)
+					if t.onDelete != nil {
+						t.onDelete()
+					}
 				}
 			}
 		}
