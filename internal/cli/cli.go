@@ -88,6 +88,7 @@ func init() {
 		{"load", "[flags]", "write the records of a dump back into the cluster", cmdLoad},
 		{"transfer-leader", "ID", "hand leadership to node ID", cmdTransfer},
 		{"status", "[flags]", "show the status of every configured endpoint", cmdStatus},
+		{"completion", "bash", "print a shell completion script (bash)", cmdCompletion},
 		{"version", "", "print the version", cmdVersion},
 	}
 }
@@ -136,7 +137,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		ctx, cancel = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 	}
-	if cmd.name != "version" {
+	if cmd.name != "version" && cmd.name != "completion" {
 		cl, err := newClient(g)
 		if err != nil {
 			fmt.Fprintf(stderr, "kvctl: %v\n", err)
