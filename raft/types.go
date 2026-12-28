@@ -130,22 +130,28 @@ const (
 	ConfRemoveNode
 )
 
-// ConfChange is the payload of an EntryConfChange entry.
+// ConfChange is the payload of an EntryConfChange entry. Context is opaque to
+// Raft; the server layer uses it to carry the new member's network address.
 type ConfChange struct {
-	Type   ConfChangeType
-	NodeID uint64
+	Type    ConfChangeType
+	NodeID  uint64
+	Context []byte
 }
 
 // Encode serialises the change.
 func (c ConfChange) Encode() []byte {
-	return codec.AppendUvarint([]byte{byte(c.Type)}, c.NodeID)
+	b := codec.AppendUvarint([]byte{byte(c.Type)}, c.NodeID)
+	return codec.AppendBytes(b, c.Context)
 }
 
 // DecodeConfChange parses the output of ConfChange.Encode.
 func DecodeConfChange(b []byte) (ConfChange, error) {
 	r := codec.NewReader(b)
 	c := ConfChange{Type: ConfChangeType(r.Byte()), NodeID: r.Uvarint()}
-	if r.Err() != nil || (c.Type != ConfAddNode && c.Type != ConfRemoveNode) || c.NodeID == None {
+	if ctx := r.Bytes(); len(ctx) > 0 {
+		c.Context = append([]byte(nil), ctx...)
+	}
+	if r.Err() != nil || r.Len() != 0 || (c.Type != ConfAddNode && c.Type != ConfRemoveNode) || c.NodeID == None {
 		return ConfChange{}, errors.New("raft: malformed conf change")
 	}
 	return c, nil

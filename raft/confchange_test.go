@@ -25,7 +25,7 @@ func TestAddNodeCatchesUpAndCounts(t *testing.T) {
 
 	c.peers = append(c.peers, 4)
 	c.addNode(4, c.peers)
-	idx, _, err := l.n.ProposeConfChange(ConfChange{ConfAddNode, 4})
+	idx, _, err := l.n.ProposeConfChange(ConfChange{Type: ConfAddNode, NodeID: 4})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRemoveNodeShrinksQuorum(t *testing.T) {
 			break
 		}
 	}
-	idx, _, err := l.n.ProposeConfChange(ConfChange{ConfRemoveNode, victim})
+	idx, _, err := l.n.ProposeConfChange(ConfChange{Type: ConfRemoveNode, NodeID: victim})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestRemoveNodeShrinksQuorum(t *testing.T) {
 func TestRemovedLeaderStepsDown(t *testing.T) {
 	c := newCluster(t, 3, clusterOpts{})
 	l := c.waitLeader()
-	idx, _, err := l.n.ProposeConfChange(ConfChange{ConfRemoveNode, l.id})
+	idx, _, err := l.n.ProposeConfChange(ConfChange{Type: ConfRemoveNode, NodeID: l.id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,8 +102,8 @@ func TestOnlyOneConfChangeInFlight(t *testing.T) {
 	l := c.waitLeader()
 	c.tick(3)
 	c.peers = append(c.peers, 4, 5)
-	_, _, err1 := l.n.ProposeConfChange(ConfChange{ConfAddNode, 4})
-	_, _, err2 := l.n.ProposeConfChange(ConfChange{ConfAddNode, 5})
+	_, _, err1 := l.n.ProposeConfChange(ConfChange{Type: ConfAddNode, NodeID: 4})
+	_, _, err2 := l.n.ProposeConfChange(ConfChange{Type: ConfAddNode, NodeID: 5})
 	if err1 != nil || err2 != nil {
 		t.Fatalf("errs: %v %v", err1, err2)
 	}
@@ -125,7 +125,7 @@ func TestRestartRestoresMembershipFromLog(t *testing.T) {
 	l := c.waitLeader()
 	c.peers = append(c.peers, 4)
 	c.addNode(4, c.peers)
-	idx, _, _ := l.n.ProposeConfChange(ConfChange{ConfAddNode, 4})
+	idx, _, _ := l.n.ProposeConfChange(ConfChange{Type: ConfAddNode, NodeID: 4})
 	c.settle()
 	c.tickUntil(100, "applied", func() bool { return c.appliedEverywhere(idx) })
 	follower := c.allIDs()[0]
@@ -144,7 +144,7 @@ func TestSnapshotCarriesMembership(t *testing.T) {
 	l := c.waitLeader()
 	c.peers = append(c.peers, 4)
 	c.addNode(4, c.peers)
-	idx, _, _ := l.n.ProposeConfChange(ConfChange{ConfAddNode, 4})
+	idx, _, _ := l.n.ProposeConfChange(ConfChange{Type: ConfAddNode, NodeID: 4})
 	c.settle()
 	c.tickUntil(100, "applied", func() bool { return c.appliedEverywhere(idx) })
 	var last uint64
@@ -173,7 +173,7 @@ func TestRemovedNodeCannotDisruptCluster(t *testing.T) {
 			break
 		}
 	}
-	idx, _, _ := l.n.ProposeConfChange(ConfChange{ConfRemoveNode, victim})
+	idx, _, _ := l.n.ProposeConfChange(ConfChange{Type: ConfRemoveNode, NodeID: victim})
 	c.settle()
 	c.tickUntil(50, "removal applied", func() bool { return l.applied >= idx })
 	term := l.n.Status().Term

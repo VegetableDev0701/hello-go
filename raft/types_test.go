@@ -10,7 +10,7 @@ func TestMessageRoundTrip(t *testing.T) {
 	snap := &Snapshot{Index: 40, Term: 3, Peers: []uint64{1, 2, 3}, Data: []byte("state")}
 	msgs := []Message{
 		{Type: MsgApp, From: 1, To: 2, Term: 5, LogTerm: 4, Index: 9, Commit: 7,
-			Entries: []Entry{{Term: 5, Index: 10, Data: []byte("a")}, {Term: 5, Index: 11, Type: EntryConfChange, Data: ConfChange{ConfAddNode, 4}.Encode()}}},
+			Entries: []Entry{{Term: 5, Index: 10, Data: []byte("a")}, {Term: 5, Index: 11, Type: EntryConfChange, Data: ConfChange{Type: ConfAddNode, NodeID: 4}.Encode()}}},
 		{Type: MsgAppResp, From: 2, To: 1, Term: 5, Index: 9, Reject: true, RejectHint: 4},
 		{Type: MsgVote, From: 3, To: 1, Term: 6, LogTerm: 5, Index: 11},
 		{Type: MsgSnap, From: 1, To: 4, Term: 5, Snapshot: snap},
@@ -68,13 +68,17 @@ func TestEntriesAndSnapshotCodecs(t *testing.T) {
 }
 
 func TestConfChange(t *testing.T) {
-	for _, c := range []ConfChange{{ConfAddNode, 7}, {ConfRemoveNode, 300}} {
+	for _, c := range []ConfChange{
+		{Type: ConfAddNode, NodeID: 7},
+		{Type: ConfRemoveNode, NodeID: 300},
+		{Type: ConfAddNode, NodeID: 9, Context: []byte("10.0.0.9:7000")},
+	} {
 		got, err := DecodeConfChange(c.Encode())
-		if err != nil || got != c {
+		if err != nil || !reflect.DeepEqual(got, c) {
 			t.Fatalf("%+v -> %+v, %v", c, got, err)
 		}
 	}
-	for _, bad := range [][]byte{nil, {9, 1}, {1, 0}, {1}} {
+	for _, bad := range [][]byte{nil, {9, 1, 0}, {1, 0, 0}, {1}, {1, 1}, {1, 1, 0, 7}, {1, 1, 5, 'a'}} {
 		if _, err := DecodeConfChange(bad); err == nil {
 			t.Fatalf("%v accepted", bad)
 		}
