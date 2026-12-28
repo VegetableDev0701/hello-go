@@ -87,6 +87,30 @@ func (n *Node) Propose(data []byte) (index, term uint64, err error) {
 	return n.propose(Entry{Type: EntryNormal, Data: data})
 }
 
+// ProposeBatch appends several commands as one replication round. It returns
+// the index of the first entry; the rest follow contiguously.
+func (n *Node) ProposeBatch(data [][]byte) (firstIndex, term uint64, err error) {
+	if n.r.state != Leader {
+		return 0, 0, ErrNotLeader
+	}
+	if len(data) == 0 {
+		return 0, 0, ErrProposalDropped
+	}
+	entries := make([]Entry, len(data))
+	for i, d := range data {
+		entries[i] = Entry{Type: EntryNormal, Data: d}
+	}
+	firstIndex = n.r.log.lastIndex() + 1
+	if err := n.r.Step(Message{From: n.r.id, Type: MsgProp, Entries: entries}); err != nil {
+		return 0, 0, err
+	}
+	n.r.flushHardState()
+	if n.r.state != Leader {
+		return 0, 0, ErrNotLeader
+	}
+	return firstIndex, n.r.term, nil
+}
+
 // ProposeConfChange proposes a membership change. Only one may be in flight;
 // a second one is silently turned into a no-op.
 func (n *Node) ProposeConfChange(cc ConfChange) (index, term uint64, err error) {

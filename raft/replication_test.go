@@ -232,3 +232,33 @@ func TestLargeBacklogIsBatched(t *testing.T) {
 	}
 	c.tickUntil(100, "leader+one applied", func() bool { return l.applied >= last })
 }
+
+func TestProposeBatch(t *testing.T) {
+	c := newCluster(t, 3, clusterOpts{})
+	l := c.waitLeader()
+	first, term, err := l.n.ProposeBatch([][]byte{[]byte("a"), []byte("b"), []byte("c")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.settle()
+	c.tickUntil(50, "batch applied", func() bool { return c.appliedEverywhere(first + 2) })
+	for _, id := range c.allIDs() {
+		sm := c.nodes[id].sm
+		for i, want := range []string{"a", "b", "c"} {
+			e := sm[first-1+uint64(i)]
+			if string(e.Data) != want || e.Term != term || e.Index != first+uint64(i) {
+				t.Fatalf("node %d entry %d = %+v", id, i, e)
+			}
+		}
+	}
+	if _, _, err := l.n.ProposeBatch(nil); err != ErrProposalDropped {
+		t.Fatalf("empty batch err = %v", err)
+	}
+	for _, id := range c.allIDs() {
+		if id != l.id {
+			if _, _, err := c.nodes[id].n.ProposeBatch([][]byte{[]byte("x")}); err != ErrNotLeader {
+				t.Fatalf("follower batch err = %v", err)
+			}
+		}
+	}
+}
