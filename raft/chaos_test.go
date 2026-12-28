@@ -11,8 +11,14 @@ import (
 // log matching, state machine safety) is checked by the simulator after every
 // settle; at the end the faults are removed and the cluster must recover.
 func runChaos(t *testing.T, seed int64, nodes, steps int, o clusterOpts) {
+	runChaosWith(t, seed, nodes, steps, o, nil)
+}
+
+// runChaosWith is runChaos with a hook to customise the cluster (for example
+// to swap in file-backed storage) before the nodes are created.
+func runChaosWith(t *testing.T, seed int64, nodes, steps int, o clusterOpts, setup func(*cluster)) {
 	o.seed = seed
-	c := newCluster(t, nodes, o)
+	c := newClusterWith(t, nodes, o, setup)
 	rnd := c.rnd
 	proposals := 0
 

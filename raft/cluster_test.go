@@ -13,7 +13,7 @@ import (
 type testNode struct {
 	id      uint64
 	initial []uint64 // peers the node was first started with
-	st      *MemoryStorage
+	st      Storage
 	n       *Node
 	sm      []Entry // every applied entry, in order
 	applied uint64  // state machine's applied index (durable)
@@ -35,6 +35,11 @@ type cluster struct {
 	dropRate float64
 	rnd      *rand.Rand
 	leaders  map[uint64]uint64 // term -> leader id (election safety)
+
+	// Storage hooks: by default nodes use MemoryStorage that survives crashes.
+	// Tests can supply file-backed storage that is closed and reopened on restart.
+	newStorage func(id uint64) Storage
+	reopen     func(id uint64, old Storage) Storage
 }
 
 type clusterOpts struct {
@@ -44,6 +49,12 @@ type clusterOpts struct {
 }
 
 func newCluster(t testing.TB, n int, o clusterOpts) *cluster {
+	t.Helper()
+	return newClusterWith(t, n, o, nil)
+}
+
+// newClusterWith lets setup adjust the cluster before any node is created.
+func newClusterWith(t testing.TB, n int, o clusterOpts, setup func(*cluster)) *cluster {
 	t.Helper()
 	if o.seed == 0 {
 		o.seed = 1
@@ -62,6 +73,9 @@ func newCluster(t testing.TB, n int, o clusterOpts) *cluster {
 			PreVote: o.preVote, CheckQuorum: o.checkQuorum,
 		},
 	}
+	if setup != nil {
+		setup(c)
+	}
 	for i := 1; i <= n; i++ {
 		c.peers = append(c.peers, uint64(i))
 	}
@@ -79,7 +93,10 @@ func (c *cluster) nodeConfig(id uint64, peers []uint64, st Storage, applied uint
 }
 
 func (c *cluster) addNode(id uint64, peers []uint64) *testNode {
-	st := NewMemoryStorage()
+	var st Storage = NewMemoryStorage()
+	if c.newStorage != nil {
+		st = c.newStorage(id)
+	}
 	n, err := NewNode(c.nodeConfig(id, peers, st, 0))
 	if err != nil {
 		c.t.Fatalf("NewNode(%d): %v", id, err)
@@ -94,6 +111,9 @@ func (c *cluster) crash(id uint64) { c.nodes[id].down = true }
 // restart rebuilds the node from its durable storage and state machine.
 func (c *cluster) restart(id uint64) {
 	tn := c.nodes[id]
+	if c.reopen != nil {
+		tn.st = c.reopen(id, tn.st)
+	}
 	n, err := NewNode(c.nodeConfig(id, tn.initial, tn.st, tn.applied))
 	if err != nil {
 		c.t.Fatalf("restart %d: %v", id, err)
