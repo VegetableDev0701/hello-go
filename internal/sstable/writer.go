@@ -18,6 +18,8 @@ type WriterOptions struct {
 	ExpectedKeys int
 	// BloomFPRate is the target false positive rate. Default 0.01.
 	BloomFPRate float64
+	// Compression applies to data blocks. The zero value stores them as is.
+	Compression Compression
 }
 
 func (o *WriterOptions) fill() {
@@ -104,7 +106,8 @@ func (w *Writer) flushBlock() error {
 	if len(w.block) == 0 {
 		return nil
 	}
-	sealed := sealBlock(w.block)
+	payload, ctype := compressBlock(w.block, w.opts.Compression)
+	sealed := sealBlock(append([]byte(nil), payload...), ctype)
 	w.index = append(w.index, indexEntry{
 		lastKey: append([]byte(nil), w.lastKey...),
 		offset:  w.offset,
@@ -144,14 +147,14 @@ func (w *Writer) Finish() error {
 		idx = codec.AppendUvarint(idx, e.offset)
 		idx = codec.AppendUvarint(idx, e.size)
 	}
-	idx = sealBlock(idx)
+	idx = sealBlock(idx, CompressNone)
 	indexOff, indexLen := w.offset, uint64(len(idx))
 	if err := w.writeRaw(idx); err != nil {
 		w.f.Close()
 		return err
 	}
 
-	bl := sealBlock(w.filter.Encode())
+	bl := sealBlock(w.filter.Encode(), CompressNone)
 	bloomOff, bloomLen := w.offset, uint64(len(bl))
 	if err := w.writeRaw(bl); err != nil {
 		w.f.Close()
