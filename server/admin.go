@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/VegetableDev0701/hello-go/api"
 	"github.com/VegetableDev0701/hello-go/replica"
@@ -143,4 +144,23 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+// handleCompact flushes and compacts this node's storage engine. It is local
+// maintenance: it changes no replicated state and runs on whichever node
+// receives it.
+func (s *Server) handleCompact(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	if err := s.cfg.Store.Compact(); err != nil {
+		s.failure(w, r, err)
+		return
+	}
+	stats := s.cfg.Store.Stats()
+	var bytes int64
+	for _, b := range stats.LSM.LevelBytes {
+		bytes += b
+	}
+	writeJSON(w, http.StatusOK, api.CompactResponse{
+		ElapsedMillis: time.Since(start).Milliseconds(), LSMBytes: bytes, LSMFiles: stats.LSM.LevelFiles[:],
+	})
 }

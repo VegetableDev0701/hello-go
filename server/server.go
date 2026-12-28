@@ -79,6 +79,11 @@ type Config struct {
 	Registry *metrics.Registry
 	// Now supplies timestamps for commands. Default time.Now.
 	Now func() time.Time
+	// Audit, when set, receives one JSON line per state-changing or
+	// administrative request and per authentication failure.
+	Audit io.Writer
+	// AuditKeys also records the request path (which contains the key).
+	AuditKeys bool
 }
 
 func (c *Config) fill() {
@@ -119,6 +124,7 @@ type Server struct {
 	cfg     Config
 	mux     *http.ServeMux
 	limiter *ratelimit.Keyed
+	audit   *auditor
 
 	reqs     *metrics.CounterVec
 	latency  *metrics.HistogramVec
@@ -140,6 +146,9 @@ func New(cfg Config) (*Server, error) {
 		return nil, errors.New("server: Replica and Store are required")
 	}
 	s := &Server{cfg: cfg, mux: http.NewServeMux(), stop: make(chan struct{})}
+	if cfg.Audit != nil {
+		s.audit = &auditor{w: cfg.Audit, keys: cfg.AuditKeys}
+	}
 	if cfg.RateLimit > 0 {
 		s.limiter = ratelimit.NewKeyed(cfg.RateLimit, cfg.RateBurst, 10000, cfg.Now)
 	}
@@ -179,7 +188,7 @@ func New(cfg Config) (*Server, error) {
 
 // Handler returns the full HTTP handler with all middleware installed.
 func (s *Server) Handler() http.Handler {
-	return s.instrument(s.rateLimit(strictQuery(s.mux)))
+	return s.instrument(s.withAudit(s.rateLimit(strictQuery(s.mux))))
 }
 
 // strictQuery rejects malformed query strings. Go's r.URL.Query silently drops
@@ -222,6 +231,7 @@ func (s *Server) routes() {
 	m.Handle("POST /v1/members", s.auth(RoleAdmin, http.HandlerFunc(s.handleAddMember)))
 	m.Handle("DELETE /v1/members/{id}", s.auth(RoleAdmin, http.HandlerFunc(s.handleRemoveMember)))
 	m.Handle("POST /v1/transfer-leader", s.auth(RoleAdmin, http.HandlerFunc(s.handleTransfer)))
+	m.Handle("POST /v1/admin/compact", s.auth(RoleAdmin, http.HandlerFunc(s.handleCompact)))
 }
 
 // ---- middleware ----
@@ -315,6 +325,7 @@ func (s *Server) auth(min Role, next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, api.CodeUnauthorized, "unknown token", "")
 			return
 		}
+		noteAuth(r, tok, role)
 		if role < min {
 			writeError(w, http.StatusForbidden, api.CodeForbidden, fmt.Sprintf("this endpoint needs the %s role", min), "")
 			return
