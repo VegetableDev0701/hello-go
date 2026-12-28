@@ -155,6 +155,9 @@ type PutResponse struct {
 type DeleteResponse struct {
 	Revision uint64 `json:"revision"`
 	Deleted  uint64 `json:"deleted"`
+	// More is true when a range delete hit the per-command cap and keys in the
+	// range may remain; repeat the request.
+	More bool `json:"more,omitempty"`
 }
 
 // Event types on the watch stream.

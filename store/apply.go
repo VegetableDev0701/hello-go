@@ -9,9 +9,9 @@ import (
 	"github.com/VegetableDev0701/hello-go/lsm"
 )
 
-// maxRangeDelete bounds how many keys one range delete removes, so a single
+// MaxRangeDelete bounds how many keys one range delete removes, so a single
 // command cannot stall the apply loop. Clients repeat until Deleted is smaller.
-const maxRangeDelete = 100_000
+const MaxRangeDelete = 100_000
 
 // maxCachedResponse bounds the response bytes remembered per client session.
 const maxCachedResponse = 8 << 10
@@ -259,7 +259,7 @@ func (s *Store) execTxn(index uint64, cmd *Command, batch *lsm.Batch) (*Response
 				events = append(events, Event{Rev: index, Type: EventDelete, Key: m.Key})
 			}
 		case MutDeleteRange:
-			for _, k := range v.keysIn(m.Key, m.End, maxRangeDelete) {
+			for _, k := range v.keysIn(m.Key, m.End, MaxRangeDelete) {
 				if _, had := v.get(k); had {
 					res.Deleted++
 					events = append(events, Event{Rev: index, Type: EventDelete, Key: k})
