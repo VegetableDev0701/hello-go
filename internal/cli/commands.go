@@ -496,3 +496,24 @@ func cmdLoad(ctx context.Context, e *env, args []string) error {
 	fmt.Fprintf(e.out, "loaded %d keys\n", n)
 	return nil
 }
+
+func cmdCompact(ctx context.Context, e *env, args []string) error {
+	fs := subFlags("compact")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	failed := 0
+	for _, ep := range splitEndpoints(e.global.endpoints) {
+		res, err := e.cl.Compact(ctx, ep)
+		if err != nil {
+			fmt.Fprintf(e.out, "%s\tfailed: %v\n", ep, err)
+			failed++
+			continue
+		}
+		fmt.Fprintf(e.out, "%s\tcompacted in %dms\tsstable bytes=%d\tfiles per level=%v\n", ep, res.ElapsedMillis, res.LSMBytes, res.LSMFiles)
+	}
+	if failed > 0 {
+		return &exitError{code: ExitFailure}
+	}
+	return nil
+}

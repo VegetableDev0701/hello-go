@@ -83,6 +83,7 @@ func init() {
 		{"watch", "[flags] [KEY]", "print changes as they happen", cmdWatch},
 		{"lock", "[flags] NAME -- COMMAND [ARGS...]", "run COMMAND while holding a distributed lock", cmdLock},
 		{"members", "list | add ID RAFTADDR CLIENTADDR | remove ID", "show or change the cluster membership", cmdMembers},
+		{"compact", "", "compact the storage of every configured endpoint", cmdCompact},
 		{"dump", "[flags]", "write every key (or a prefix) to stdout or a file as JSON lines", cmdDump},
 		{"load", "[flags]", "write the records of a dump back into the cluster", cmdLoad},
 		{"transfer-leader", "ID", "hand leadership to node ID", cmdTransfer},

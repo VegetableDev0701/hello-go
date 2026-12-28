@@ -431,3 +431,23 @@ func TestDumpAndLoadThroughTheCLI(t *testing.T) {
 		t.Fatalf("dump with an argument: exit %d", code)
 	}
 }
+
+func TestCompactCommand(t *testing.T) {
+	c := testcluster.New(t, testcluster.Options{})
+	r := newRunner(t, c)
+	for i := 0; i < 40; i++ {
+		r.ok("put", fmt.Sprintf("k%02d", i), strings.Repeat("v", 100))
+	}
+	out := r.ok("compact")
+	if strings.Count(out, "compacted in") != 3 || !strings.Contains(out, "sstable bytes=") {
+		t.Fatalf("compact output:\n%s", out)
+	}
+	if got := r.ok("get", "-n", "k07"); got != strings.Repeat("v", 100) {
+		t.Fatalf("data changed by compaction: %q", got)
+	}
+	c.Kill(c.Follower().ID)
+	code, out, _ := r.run("", "compact")
+	if code != ExitFailure || !strings.Contains(out, "failed") {
+		t.Fatalf("compact with a node down: %d\n%s", code, out)
+	}
+}
