@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -176,4 +177,89 @@ func TestSnapshotIsDeterministic(t *testing.T) {
 	if !bytes.Equal(da, db) {
 		t.Fatal("identical command streams produced different snapshots")
 	}
+}
+
+func TestSnapshotsAreCompressedWhenWorthIt(t *testing.T) {
+	s := newTestStore(t)
+	s.advance(time.Second)
+	for i := 0; i < 500; i++ {
+		s.put(keyf(i), fmt.Sprintf(`{"id":%d,"state":"active","zone":"eu-west-1"}`, i))
+	}
+	data, err := s.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data[:len(snapPackedMagic)]) != snapPackedMagic {
+		t.Fatal("a large repetitive snapshot was not compressed")
+	}
+	plain, err := unpackSnapshot(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > len(plain)/2 {
+		t.Fatalf("compressed %d bytes to %d: expected at least a halving", len(plain), len(data))
+	}
+	dst := newTestStore(t)
+	if err := dst.Restore(s.Applied(), data); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(dst.keys(All())); got != 500 {
+		t.Fatalf("restored %d keys", got)
+	}
+}
+
+func TestSmallSnapshotsStayPlain(t *testing.T) {
+	s := newTestStore(t)
+	s.put("a", "1")
+	data, _ := s.Snapshot()
+	if string(data[:len(snapMagic)]) != snapMagic {
+		t.Fatalf("a tiny snapshot should not be wrapped: %q", data[:8])
+	}
+}
+
+func TestRestoreAcceptsBothEncodings(t *testing.T) {
+	s := newTestStore(t)
+	fill(s, 400)
+	packed, _ := s.Snapshot()
+	plain, err := unpackSnapshot(packed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"packed": packed, "plain": plain} {
+		dst := newTestStore(t)
+		if err := dst.Restore(s.Applied(), data); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(dst.keys(All())) != len(s.keys(All())) {
+			t.Fatalf("%s: key counts differ", name)
+		}
+	}
+}
+
+func TestCorruptPackedSnapshotsAreRejected(t *testing.T) {
+	s := newTestStore(t)
+	fill(s, 400)
+	packed, _ := s.Snapshot()
+	dst := newTestStore(t)
+	dst.put("keep", "me")
+
+	flipped := append([]byte(nil), packed...)
+	flipped[len(flipped)-3] ^= 0x55
+	headerFlip := append([]byte(nil), packed...)
+	headerFlip[len(snapPackedMagic)] ^= 0xff
+	bomb := append([]byte(snapPackedMagic), 0, 0, 0, 0)
+	bomb = append(bomb, 0xff, 0xff, 0xff, 0xff, 0x0f) // a claimed size in the gigabytes
+	cases := map[string][]byte{
+		"payload bit flip": flipped,
+		"checksum flip":    headerFlip,
+		"truncated":        packed[:len(packed)/2],
+		"header only":      []byte(snapPackedMagic),
+		"size bomb":        bomb,
+	}
+	for name, bad := range cases {
+		if err := dst.Restore(3, bad); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	dst.mustGet("keep") // every rejection left the store untouched
 }
