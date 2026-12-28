@@ -389,3 +389,45 @@ func TestDisplayQuotesUnprintableBytes(t *testing.T) {
 		}
 	}
 }
+
+func TestDumpAndLoadThroughTheCLI(t *testing.T) {
+	src := newRunner(t, testcluster.New(t, testcluster.Options{}))
+	dst := newRunner(t, testcluster.New(t, testcluster.Options{}))
+	for i := 0; i < 30; i++ {
+		src.ok("put", fmt.Sprintf("cfg/%02d", i), fmt.Sprintf("v%d", i))
+	}
+	src.ok("put", "other", "x")
+
+	code, dump, errOut := src.run("", "dump", "-prefix", "cfg/")
+	if code != 0 || strings.Count(dump, "\n") != 30 || !strings.Contains(errOut, "dumped 30 keys") {
+		t.Fatalf("dump: %d lines=%d stderr=%q", code, strings.Count(dump, "\n"), errOut)
+	}
+	code, out, errOut := dst.run(dump, "load", "-batch", "7")
+	if code != 0 || out != "loaded 30 keys\n" {
+		t.Fatalf("load: %d %q %q", code, out, errOut)
+	}
+	if got := dst.ok("get", "-n", "cfg/17"); got != "v17" {
+		t.Fatalf("cfg/17 = %q", got)
+	}
+	if code, _, _ := dst.run("", "get", "other"); code != ExitNotFound {
+		t.Fatal("a key outside the dumped prefix was copied")
+	}
+
+	file := filepath.Join(t.TempDir(), "all.jsonl")
+	src.ok("dump", "-o", file)
+	data, err := os.ReadFile(file)
+	if err != nil || strings.Count(string(data), "\n") != 31 {
+		t.Fatalf("dump file: %d lines, %v", strings.Count(string(data), "\n"), err)
+	}
+	third := newRunner(t, testcluster.New(t, testcluster.Options{}))
+	third.ok("load", "-i", file)
+	if got := third.ok("get", "-n", "other"); got != "x" {
+		t.Fatalf("other = %q after loading from a file", got)
+	}
+	if code, _, _ := third.run("garbage\n", "load"); code != ExitFailure {
+		t.Fatalf("loading garbage: exit %d", code)
+	}
+	if code, _, _ := third.run("", "dump", "extra"); code != ExitUsage {
+		t.Fatalf("dump with an argument: exit %d", code)
+	}
+}
