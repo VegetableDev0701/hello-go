@@ -7,13 +7,26 @@ import (
 	"sort"
 
 	"github.com/VegetableDev0701/hello-go/internal/bloom"
+	"github.com/VegetableDev0701/hello-go/internal/cache"
 	"github.com/VegetableDev0701/hello-go/internal/codec"
 	"github.com/VegetableDev0701/hello-go/internal/kv"
 )
 
+// ReaderOptions configure how a table is read.
+type ReaderOptions struct {
+	// Cache, with a non-zero FileID, keeps decoded data blocks in memory. The
+	// FileID must be unique among files sharing the cache, and a file's
+	// contents must never change under the same id.
+	Cache  *cache.Cache[[]kv.Entry]
+	FileID uint64
+}
+
 // Reader serves lookups and scans over one table file. It is safe for
-// concurrent use.
+// concurrent use. Values it returns are shared with the block cache, so callers
+// must not modify them.
 type Reader struct {
+	blocks   *cache.Cache[[]kv.Entry]
+	id       uint64
 	f        *os.File
 	path     string
 	size     int64
@@ -25,7 +38,10 @@ type Reader struct {
 }
 
 // Open reads the footer, index and bloom filter of the table at path.
-func Open(path string) (*Reader, error) {
+func Open(path string) (*Reader, error) { return OpenWith(path, ReaderOptions{}) }
+
+// OpenWith is Open with options.
+func OpenWith(path string, opts ReaderOptions) (*Reader, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -34,6 +50,9 @@ func Open(path string) (*Reader, error) {
 	if err != nil {
 		f.Close()
 		return nil, err
+	}
+	if opts.Cache != nil && opts.FileID != 0 {
+		r.blocks, r.id = opts.Cache, opts.FileID
 	}
 	return r, nil
 }
@@ -123,8 +142,14 @@ func (r *Reader) Largest() []byte { return r.largest }
 // Close closes the file.
 func (r *Reader) Close() error { return r.f.Close() }
 
-func (r *Reader) readBlock(i int) ([]kv.Entry, error) {
+func (r *Reader) readBlock(i int, fill bool) ([]kv.Entry, error) {
 	e := r.index[i]
+	key := cache.Key{File: r.id, Offset: e.offset}
+	if r.blocks != nil {
+		if entries, ok := r.blocks.Get(key); ok {
+			return entries, nil
+		}
+	}
 	raw := make([]byte, e.size)
 	if _, err := r.f.ReadAt(raw, int64(e.offset)); err != nil {
 		return nil, err
@@ -133,7 +158,14 @@ func (r *Reader) readBlock(i int) ([]kv.Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: block %d: %v", ErrCorrupt, i, err)
 	}
-	return decodeBlock(body)
+	entries, err := decodeBlock(body)
+	if err != nil {
+		return nil, err
+	}
+	if r.blocks != nil && fill {
+		r.blocks.Put(key, entries, int64(len(body))+int64(len(entries))*64)
+	}
+	return entries, nil
 }
 
 // blockFor returns the index of the first block whose last key is >= key.
@@ -153,7 +185,7 @@ func (r *Reader) Get(key []byte) (value []byte, found, deleted bool, err error) 
 	if bi == len(r.index) {
 		return nil, false, false, nil
 	}
-	entries, err := r.readBlock(bi)
+	entries, err := r.readBlock(bi, true)
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -171,6 +203,7 @@ func (r *Reader) Get(key []byte) (value []byte, found, deleted bool, err error) 
 
 // Iterator scans a table in key order.
 type Iterator struct {
+	fill    bool // populate the block cache while scanning
 	r       *Reader
 	blk     int
 	entries []kv.Entry
@@ -181,7 +214,18 @@ type Iterator struct {
 // NewIterator returns an iterator positioned before the first key >= start.
 // A nil start scans from the beginning.
 func (r *Reader) NewIterator(start []byte) *Iterator {
-	it := &Iterator{r: r, pos: -1}
+	return r.newIterator(start, true)
+}
+
+// NewScanIterator is NewIterator for large sequential reads such as
+// compaction: cached blocks are used but the scan does not add new ones, so it
+// cannot push hot data out of the cache.
+func (r *Reader) NewScanIterator(start []byte) *Iterator {
+	return r.newIterator(start, false)
+}
+
+func (r *Reader) newIterator(start []byte, fill bool) *Iterator {
+	it := &Iterator{r: r, pos: -1, fill: fill}
 	if start == nil {
 		it.blk = 0
 		return it
@@ -190,7 +234,7 @@ func (r *Reader) NewIterator(start []byte) *Iterator {
 	if it.blk == len(r.index) {
 		return it
 	}
-	entries, err := r.readBlock(it.blk)
+	entries, err := r.readBlock(it.blk, fill)
 	if err != nil {
 		it.err = err
 		return it
@@ -214,7 +258,7 @@ func (it *Iterator) Next() bool {
 		if it.blk >= len(it.r.index) {
 			return false
 		}
-		entries, err := it.r.readBlock(it.blk)
+		entries, err := it.r.readBlock(it.blk, it.fill)
 		if err != nil {
 			it.err = err
 			return false

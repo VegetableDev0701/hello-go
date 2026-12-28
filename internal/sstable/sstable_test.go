@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/VegetableDev0701/hello-go/internal/cache"
 	"os"
 	"path/filepath"
 	"testing"
@@ -261,5 +262,88 @@ func TestEstimatedSizeGrows(t *testing.T) {
 	}
 	if w.EntryCount() != 100 {
 		t.Fatalf("count = %d", w.EntryCount())
+	}
+}
+
+func TestBlockCacheServesRepeatedReads(t *testing.T) {
+	path := build(t, 2000, WriterOptions{BlockSize: 512})
+	c := cache.New[[]kv.Entry](4 << 20)
+	r, err := OpenWith(path, ReaderOptions{Cache: c, FileID: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	read := func() {
+		for i := 0; i < 2000; i += 5 {
+			if _, found, _, err := r.Get(key(i)); err != nil || !found {
+				t.Fatalf("key %d: found=%v err=%v", i, found, err)
+			}
+		}
+	}
+	read()
+	cold := c.Stats()
+	if cold.Entries == 0 || cold.Misses == 0 {
+		t.Fatalf("first pass did not populate the cache: %+v", cold)
+	}
+	read()
+	warm := c.Stats()
+	if warm.Misses != cold.Misses || warm.Hits <= cold.Hits {
+		t.Fatalf("second pass went back to disk: cold %+v warm %+v", cold, warm)
+	}
+}
+
+func TestCachedBlocksOutliveTheFileContents(t *testing.T) {
+	// A cache hit does not touch the file at all: truncating the file after a
+	// read shows which reads were served from memory.
+	path := build(t, 400, WriterOptions{BlockSize: 512})
+	c := cache.New[[]kv.Entry](4 << 20)
+	r, _ := OpenWith(path, ReaderOptions{Cache: c, FileID: 1})
+	defer r.Close()
+	if _, found, _, _ := r.Get(key(3)); !found {
+		t.Fatal("setup read failed")
+	}
+	if err := os.Truncate(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, _, err := r.Get(key(3)); err != nil || !found {
+		t.Fatalf("a cached block was not served from memory: found=%v err=%v", found, err)
+	}
+	if _, _, _, err := r.Get(key(399)); err == nil {
+		t.Fatal("an uncached block was read from a truncated file")
+	}
+}
+
+func TestScanIteratorDoesNotFillTheCache(t *testing.T) {
+	path := build(t, 2000, WriterOptions{BlockSize: 512})
+	c := cache.New[[]kv.Entry](4 << 20)
+	r, _ := OpenWith(path, ReaderOptions{Cache: c, FileID: 1})
+	defer r.Close()
+	it := r.NewScanIterator(nil)
+	n := 0
+	for it.Next() {
+		n++
+	}
+	if it.Err() != nil || n != 2000 {
+		t.Fatalf("scan: %d entries, err %v", n, it.Err())
+	}
+	if e := c.Stats().Entries; e != 0 {
+		t.Fatalf("a compaction-style scan left %d blocks in the cache", e)
+	}
+	it = r.NewIterator(nil)
+	for it.Next() {
+	}
+	if c.Stats().Entries == 0 {
+		t.Fatal("a normal iterator should populate the cache")
+	}
+}
+
+func TestReaderWithoutFileIDIgnoresTheCache(t *testing.T) {
+	path := build(t, 300, WriterOptions{BlockSize: 512})
+	c := cache.New[[]kv.Entry](1 << 20)
+	r, _ := OpenWith(path, ReaderOptions{Cache: c}) // FileID 0: no safe key
+	defer r.Close()
+	r.Get(key(1))
+	if c.Stats().Entries != 0 {
+		t.Fatal("blocks were cached under an ambiguous file id")
 	}
 }
