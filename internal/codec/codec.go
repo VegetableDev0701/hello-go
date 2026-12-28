@@ -91,6 +91,9 @@ func (r *Reader) Err() error { return r.err }
 // Len returns the number of unread bytes.
 func (r *Reader) Len() int { return len(r.buf) }
 
+// Rest returns the unread bytes without consuming them.
+func (r *Reader) Rest() []byte { return r.buf }
+
 func (r *Reader) fail(err error) {
 	if r.err == nil {
 		r.err = err
