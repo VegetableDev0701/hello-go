@@ -9,12 +9,20 @@ import (
 	"path/filepath"
 
 	"github.com/VegetableDev0701/hello-go/internal/codec"
+	"github.com/VegetableDev0701/hello-go/internal/lz"
 	"github.com/VegetableDev0701/hello-go/lsm"
 )
 
 // snapshot layout: magic, then (key, value) pairs as length-prefixed byte
 // strings, an empty key as terminator, and a CRC-32 of everything before it.
 const snapMagic = "KVSNAP01"
+
+// A compressed snapshot is snapPackedMagic, a CRC-32 of the compressed bytes,
+// then the LZ-compressed plain snapshot (which carries its own checksum).
+const snapPackedMagic = "KVSNAPZ1"
+
+// minPackSize is the size below which compression is not attempted.
+const minPackSize = 512
 
 // ErrBadSnapshot is returned for damaged or foreign snapshot data.
 var ErrBadSnapshot = errors.New("store: bad snapshot")
@@ -44,13 +52,59 @@ func (s *Store) Snapshot() ([]byte, error) {
 	buf.Write(codec.AppendUvarint(nil, 0))
 	sum := crc32.ChecksumIEEE(buf.Bytes())
 	buf.Write(codec.AppendUint32(nil, sum))
-	return buf.Bytes(), nil
+	return packSnapshot(buf.Bytes()), nil
 }
+
+// packSnapshot compresses a plain snapshot when that makes it smaller.
+func packSnapshot(plain []byte) []byte {
+	if len(plain) < minPackSize {
+		return plain
+	}
+	c := lz.Compress(plain)
+	if len(c) >= len(plain)-len(plain)/8 {
+		return plain
+	}
+	out := make([]byte, 0, len(snapPackedMagic)+4+len(c))
+	out = append(out, snapPackedMagic...)
+	out = codec.AppendUint32(out, crc32.ChecksumIEEE(c))
+	return append(out, c...)
+}
+
+// unpackSnapshot returns the plain form of either snapshot encoding.
+func unpackSnapshot(data []byte) ([]byte, error) {
+	if len(data) < len(snapPackedMagic) || string(data[:len(snapPackedMagic)]) != snapPackedMagic {
+		return data, nil
+	}
+	rest := data[len(snapPackedMagic):]
+	want, err := codec.Uint32(rest)
+	if err != nil {
+		return nil, fmt.Errorf("%w: packed header", ErrBadSnapshot)
+	}
+	packed := rest[4:]
+	if crc32.ChecksumIEEE(packed) != want {
+		return nil, fmt.Errorf("%w: packed checksum mismatch", ErrBadSnapshot)
+	}
+	if n, err := lz.UncompressedLen(packed); err != nil || n > maxSnapshotSize {
+		return nil, fmt.Errorf("%w: implausible size", ErrBadSnapshot)
+	}
+	plain, err := lz.Decompress(packed)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrBadSnapshot, err)
+	}
+	return plain, nil
+}
+
+// maxSnapshotSize bounds the decompressed snapshot a restore will accept.
+const maxSnapshotSize = lz.MaxDecompressedSize
 
 type snapEntry struct{ key, value []byte }
 
 // parseSnapshot validates data and returns its entries.
 func parseSnapshot(data []byte) ([]snapEntry, error) {
+	data, err := unpackSnapshot(data)
+	if err != nil {
+		return nil, err
+	}
 	if len(data) < len(snapMagic)+1+4 || string(data[:len(snapMagic)]) != snapMagic {
 		return nil, fmt.Errorf("%w: header", ErrBadSnapshot)
 	}
