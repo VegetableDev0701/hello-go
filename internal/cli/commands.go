@@ -440,3 +440,59 @@ func cmdStatus(ctx context.Context, e *env, args []string) error {
 	}
 	return nil
 }
+
+func cmdDump(ctx context.Context, e *env, args []string) error {
+	fs := subFlags("dump")
+	prefix := fs.String("prefix", "", "only keys with this prefix")
+	outFile := fs.String("o", "", "write to this file instead of stdout")
+	rest, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 0 {
+		return usageErr("dump takes no arguments")
+	}
+	var w io.Writer = e.out
+	if *outFile != "" {
+		f, err := os.Create(*outFile)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		w = f
+	}
+	n, err := e.cl.Dump(ctx, []byte(*prefix), w)
+	if err != nil {
+		return fmt.Errorf("dump stopped after %d records: %w", n, err)
+	}
+	fmt.Fprintf(e.errOut, "kvctl: dumped %d keys\n", n)
+	return nil
+}
+
+func cmdLoad(ctx context.Context, e *env, args []string) error {
+	fs := subFlags("load")
+	inFile := fs.String("i", "", "read from this file instead of stdin")
+	batch := fs.Int("batch", 100, "keys per atomic batch")
+	rest, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 0 {
+		return usageErr("load takes no arguments")
+	}
+	var r io.Reader = e.in
+	if *inFile != "" {
+		f, err := os.Open(*inFile)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		r = f
+	}
+	n, err := e.cl.Load(ctx, r, *batch)
+	if err != nil {
+		return fmt.Errorf("load stopped after %d keys: %w", n, err)
+	}
+	fmt.Fprintf(e.out, "loaded %d keys\n", n)
+	return nil
+}
