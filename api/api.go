@@ -218,3 +218,10 @@ type Status struct {
 	Version   string   `json:"version"`
 	ReadOnly  bool     `json:"read_only,omitempty"`
 }
+
+// CompactResponse reports the result of a local compaction.
+type CompactResponse struct {
+	ElapsedMillis int64 `json:"elapsed_ms"`
+	LSMBytes      int64 `json:"lsm_bytes"`
+	LSMFiles      []int `json:"lsm_files_per_level"`
+}

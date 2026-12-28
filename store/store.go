@@ -217,6 +217,14 @@ func (s *Store) Range(rng KeyRange, limit int, keysOnly bool) (RangeResult, erro
 	return res, it.Err()
 }
 
+// Compact flushes the memtable and merges every table down the LSM tree,
+// dropping deleted and overwritten data. It affects only this node's storage.
+func (s *Store) Compact() error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.db.CompactAll()
+}
+
 // Stats summarises the store.
 type Stats struct {
 	Applied uint64

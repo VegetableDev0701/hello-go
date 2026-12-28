@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/VegetableDev0701/hello-go/api"
 )
@@ -82,6 +83,26 @@ func (c *Client) Status(ctx context.Context, endpoint string) (*Status, error) {
 		return nil, err
 	}
 	var out api.Status
+	if err := decode(resp, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// CompactResult is the outcome of compacting one node.
+type CompactResult = api.CompactResponse
+
+// Compact asks one specific node to compact its local storage.
+func (c *Client) Compact(ctx context.Context, endpoint string) (*CompactResult, error) {
+	one, err := New(Config{Endpoints: []string{endpoint}, Token: c.cfg.Token, HTTPClient: c.hc, MaxAttempts: 2, RequestTimeout: 5 * time.Minute})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := one.do(ctx, request{method: http.MethodPost, path: "/v1/admin/compact"})
+	if err != nil {
+		return nil, err
+	}
+	var out api.CompactResponse
 	if err := decode(resp, &out); err != nil {
 		return nil, err
 	}
