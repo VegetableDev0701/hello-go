@@ -469,3 +469,20 @@ func TestAuthenticatedClient(t *testing.T) {
 		t.Fatal("a read token wrote")
 	}
 }
+
+// While an election is running, followers still name the dead leader. Chasing
+// those redirects must not use up the retry budget.
+func TestRedirectsToADeadLeaderDoNotExhaustRetries(t *testing.T) {
+	c := testcluster.New(t, testcluster.Options{})
+	old := c.WaitLeader()
+	cl := newClient(t, c, func(cfg *Config) {
+		cfg.MaxAttempts = 6
+		cfg.Backoff = 20 * time.Millisecond
+		cfg.MaxBackoff = 200 * time.Millisecond
+		cfg.Endpoints = []string{c.Follower().Addr}
+	})
+	c.Kill(old.ID)
+	if _, err := cl.Put(ctxT(t), []byte("k"), []byte("v")); err != nil {
+		t.Fatalf("write during failover: %v", err)
+	}
+}

@@ -45,7 +45,8 @@ type Config struct {
 	HTTPClient *http.Client
 	// RequestTimeout bounds one attempt. Default 10s.
 	RequestTimeout time.Duration
-	// MaxAttempts bounds retries of one operation. Default 8.
+	// MaxAttempts bounds the failed attempts of one operation (redirects to a
+	// known leader are not failures). Default 12.
 	MaxAttempts int
 	// Backoff is the base delay between attempts; it doubles up to MaxBackoff.
 	Backoff    time.Duration
@@ -60,7 +61,7 @@ func (c *Config) fill() {
 		c.RequestTimeout = 10 * time.Second
 	}
 	if c.MaxAttempts <= 0 {
-		c.MaxAttempts = 8
+		c.MaxAttempts = 12
 	}
 	if c.Backoff <= 0 {
 		c.Backoff = 50 * time.Millisecond
@@ -147,6 +148,9 @@ func (c *Client) acquire(ctx context.Context) (*session, error) {
 
 func (c *Client) release(s *session) { c.slots <- s }
 
+// maxRedirects bounds the redirects followed within one operation.
+const maxRedirects = 32
+
 // ---- request plumbing ----
 
 type request struct {
@@ -167,6 +171,7 @@ func (c *Client) do(ctx context.Context, rq request) (*http.Response, error) {
 	order := c.endpointOrder()
 	idx := 0
 	redirect := ""
+	hops := 0
 	backoff := c.cfg.Backoff
 	for attempt := 0; attempt < c.cfg.MaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -192,13 +197,18 @@ func (c *Client) do(ctx context.Context, rq request) (*http.Response, error) {
 			_ = json.NewDecoder(resp.Body).Decode(&apiErr)
 			resp.Body.Close()
 			next := leaderBase(loc, apiErr.Leader)
-			if next == "" {
+			if next == "" || hops >= maxRedirects {
 				lastErr = errors.New("redirect without a usable leader address")
 				idx++
 			} else {
+				// Following a redirect is progress, not a failed attempt: a
+				// follower that still names a dead leader must not exhaust the
+				// retry budget before the election finishes.
+				hops++
 				redirect = next
 				lastErr = fmt.Errorf("redirected to %s", next)
-				continue // no delay: the leader is known
+				attempt--
+				continue
 			}
 		case retryable(resp.StatusCode):
 			delay := retryAfter(resp, backoff)
