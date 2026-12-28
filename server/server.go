@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -170,7 +171,21 @@ func New(cfg Config) (*Server, error) {
 
 // Handler returns the full HTTP handler with all middleware installed.
 func (s *Server) Handler() http.Handler {
-	return s.instrument(s.rateLimit(s.mux))
+	return s.instrument(s.rateLimit(strictQuery(s.mux)))
+}
+
+// strictQuery rejects malformed query strings. Go's r.URL.Query silently drops
+// pairs it cannot parse, which would turn a damaged filter into "no filter".
+func strictQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RawQuery != "" {
+			if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+				writeError(w, http.StatusBadRequest, api.CodeInvalid, "malformed query string: "+err.Error(), "")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Close stops background work. It does not stop the replica.
