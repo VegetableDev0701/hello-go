@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"math/rand"
 	"sync"
+
+	"github.com/VegetableDev0701/hello-go/internal/kv"
 )
 
 const (
@@ -136,11 +138,7 @@ func (s *SkipList) ApproxSize() int {
 }
 
 // Entry is one key as seen by an iterator.
-type Entry struct {
-	Key       []byte
-	Value     []byte
-	Tombstone bool
-}
+type Entry = kv.Entry
 
 // Iterator walks the list in key order. It sees a snapshot taken at creation.
 type Iterator struct {
@@ -178,3 +176,11 @@ func (it *Iterator) Next() bool {
 
 // Entry returns the current entry. Call only after Next returned true.
 func (it *Iterator) Entry() Entry { return it.entries[it.pos] }
+
+// Err always returns nil: iterating memory cannot fail.
+func (it *Iterator) Err() error { return nil }
+
+// Close is a no-op, present so Iterator satisfies kv.Iterator.
+func (it *Iterator) Close() error { return nil }
+
+var _ kv.Iterator = (*Iterator)(nil)
