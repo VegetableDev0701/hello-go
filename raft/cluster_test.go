@@ -12,6 +12,7 @@ import (
 // replicated state machine that survive crashes.
 type testNode struct {
 	id      uint64
+	initial []uint64 // peers the node was first started with
 	st      *MemoryStorage
 	n       *Node
 	sm      []Entry // every applied entry, in order
@@ -83,7 +84,7 @@ func (c *cluster) addNode(id uint64, peers []uint64) *testNode {
 	if err != nil {
 		c.t.Fatalf("NewNode(%d): %v", id, err)
 	}
-	tn := &testNode{id: id, st: st, n: n}
+	tn := &testNode{id: id, initial: peers, st: st, n: n}
 	c.nodes[id] = tn
 	return tn
 }
@@ -93,7 +94,7 @@ func (c *cluster) crash(id uint64) { c.nodes[id].down = true }
 // restart rebuilds the node from its durable storage and state machine.
 func (c *cluster) restart(id uint64) {
 	tn := c.nodes[id]
-	n, err := NewNode(c.nodeConfig(id, c.peers, tn.st, tn.applied))
+	n, err := NewNode(c.nodeConfig(id, tn.initial, tn.st, tn.applied))
 	if err != nil {
 		c.t.Fatalf("restart %d: %v", id, err)
 	}
