@@ -61,6 +61,7 @@ kvctl members                # membership and who leads
 kvctl put config/limit 100 && kvctl get config/limit
 kvctl watch -prefix config/  # live changes
 kvctl lock deploy -- ./deploy.sh   # run a command while holding a distributed lock
+source <(kvctl completion bash)    # tab completion for commands and flags
 ```
 
 ## Changing membership
