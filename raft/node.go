@@ -209,6 +209,9 @@ func (n *Node) Advance(rd Ready) {
 	}
 }
 
+// Term returns the current term without the cost of a full Status.
+func (n *Node) Term() uint64 { return n.r.term }
+
 // Status returns a snapshot of the node's state.
 func (n *Node) Status() Status {
 	r := n.r
