@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -409,5 +410,75 @@ func TestMutualTLSCluster(t *testing.T) {
 	untrusting, _ := client.New(client.Config{Endpoints: eps, MaxAttempts: 2, Backoff: time.Millisecond})
 	if _, err := untrusting.Get(ctx, []byte("secure")); err == nil {
 		t.Fatal("a client without the CA connected")
+	}
+}
+
+func TestAuditLogAndPprofListener(t *testing.T) {
+	dir := t.TempDir()
+	ps := freePorts(t, 1)
+	cfg := nodeConfig(dir, 1, ps)
+	cfg.AuditLog = filepath.Join(dir, "audit.log")
+	cfg.PprofListen = "127.0.0.1:0"
+	cfg.Tokens = map[string]string{"admin-token": "admin"}
+	d, err := Start(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Stop(context.Background())
+
+	cl, _ := client.New(client.Config{Endpoints: []string{cfg.ClientListen}, Token: "admin-token", Backoff: 10 * time.Millisecond})
+	ctx := ctx10(t)
+	var err2 error
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if _, err2 = cl.Put(ctx, []byte("audited-key"), []byte("audited-value")); err2 == nil {
+			break
+		}
+	}
+	if err2 != nil {
+		t.Fatalf("put: %v", err2)
+	}
+
+	raw, err := os.ReadFile(cfg.AuditLog)
+	if err != nil || len(raw) == 0 {
+		t.Fatalf("audit log: %q, %v", raw, err)
+	}
+	if info, _ := os.Stat(cfg.AuditLog); info.Mode().Perm() != 0o600 {
+		t.Fatalf("audit log permissions %v", info.Mode().Perm())
+	}
+	for _, secret := range []string{"audited-key", "audited-value", "admin-token"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("audit log leaked %q", secret)
+		}
+	}
+
+	addr := d.PprofAddr()
+	if addr == "" {
+		t.Fatal("pprof listener not started")
+	}
+	resp, err := http.Get("http://" + addr + "/debug/pprof/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("pprof index: %d", resp.StatusCode)
+	}
+	// The profiling endpoints must not exist on the client port.
+	req, _ := http.NewRequest("GET", "http://"+cfg.ClientListen+"/debug/pprof/", nil)
+	req.Header.Set("Authorization", "Bearer admin-token")
+	r2, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	if r2.StatusCode != http.StatusNotFound {
+		t.Fatalf("pprof reachable on the client port: %d", r2.StatusCode)
+	}
+}
+
+func TestPprofAddrIsEmptyWhenDisabled(t *testing.T) {
+	c := startCluster(t, 1, nil)
+	if got := c.ds[1].PprofAddr(); got != "" {
+		t.Fatalf("PprofAddr = %q", got)
 	}
 }
