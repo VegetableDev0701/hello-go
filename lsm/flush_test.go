@@ -187,3 +187,61 @@ func TestCompressionShrinksTablesAndKeepsData(t *testing.T) {
 		t.Fatalf("compressed tables take %d bytes against %d: expected a clear saving", packed, plain)
 	}
 }
+
+func TestBlockCacheHitsAndOptOut(t *testing.T) {
+	run := func(cacheBytes int64) Stats {
+		opts := smallOpts()
+		opts.BlockCacheBytes = cacheBytes
+		db := openDB(t, t.TempDir(), opts)
+		defer db.Close()
+		for i := 0; i < 800; i++ {
+			mustPut(t, db, keyN(i), valN(i, 0))
+		}
+		if err := db.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		for pass := 0; pass < 3; pass++ {
+			for i := 0; i < 800; i += 3 {
+				if got := mustGet(t, db, keyN(i)); got != valN(i, 0) {
+					t.Fatalf("key %d = %q", i, got)
+				}
+			}
+		}
+		return db.Stats()
+	}
+	on := run(0) // the default cache
+	if on.CacheHits == 0 || on.CacheHits < on.CacheMisses {
+		t.Fatalf("repeated reads should mostly hit the cache: %+v", on)
+	}
+	off := run(-1)
+	if off.CacheHits != 0 || off.CacheMisses != 0 || off.CacheBytes != 0 {
+		t.Fatalf("a disabled cache reports activity: %+v", off)
+	}
+}
+
+func TestCacheStaysCorrectAcrossCompaction(t *testing.T) {
+	opts := smallOpts()
+	opts.DisableAutoCompaction = true
+	db := openDB(t, t.TempDir(), opts)
+	defer db.Close()
+	for gen := 0; gen < 4; gen++ {
+		for i := 0; i < 300; i++ {
+			mustPut(t, db, keyN(i), valN(i, gen))
+		}
+		_ = db.Flush()
+		for i := 0; i < 300; i += 4 { // warm the cache with this generation
+			mustGet(t, db, keyN(i))
+		}
+	}
+	if err := db.CompactAll(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 300; i++ {
+		if got := mustGet(t, db, keyN(i)); got != valN(i, 3) {
+			t.Fatalf("key %d = %q after compaction; a stale cached block was served", i, got)
+		}
+	}
+	if st := db.Stats(); st.CacheBytes > 32<<20 {
+		t.Fatalf("cache grew past its capacity: %d", st.CacheBytes)
+	}
+}
