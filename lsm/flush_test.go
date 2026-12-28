@@ -1,6 +1,7 @@
 package lsm
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -153,5 +154,36 @@ func copyTree(t *testing.T, src, dst string) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCompressionShrinksTablesAndKeepsData(t *testing.T) {
+	sizeOf := func(disable bool) int64 {
+		opts := smallOpts()
+		opts.DisableCompression = disable
+		opts.DisableAutoCompaction = true
+		db := openDB(t, t.TempDir(), opts)
+		defer db.Close()
+		for i := 0; i < 1500; i++ {
+			mustPut(t, db, keyN(i), fmt.Sprintf(`{"id":%d,"state":"active","zone":"eu-west-1","labels":["a","b","c"]}`, i))
+		}
+		if err := db.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 1500; i += 13 {
+			want := fmt.Sprintf(`{"id":%d,"state":"active","zone":"eu-west-1","labels":["a","b","c"]}`, i)
+			if got := mustGet(t, db, keyN(i)); got != want {
+				t.Fatalf("key %d = %q", i, got)
+			}
+		}
+		var total int64
+		for _, b := range db.Stats().LevelBytes {
+			total += b
+		}
+		return total
+	}
+	plain, packed := sizeOf(true), sizeOf(false)
+	if packed >= plain*2/3 {
+		t.Fatalf("compressed tables take %d bytes against %d: expected a clear saving", packed, plain)
 	}
 }
