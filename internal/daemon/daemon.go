@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/pprof"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,10 @@ type Daemon struct {
 	srv   *server.Server
 	http  *http.Server
 	ln    net.Listener
+
+	audit    *os.File
+	pprofSrv *http.Server
+	pprofLn  net.Listener
 
 	stopOnce sync.Once
 	serveErr chan error
@@ -127,10 +132,19 @@ func Start(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 	if serverTLS != nil {
 		scheme = "https"
 	}
-	d.srv, err = server.New(server.Config{
+	scfg := server.Config{
 		Replica: d.rep, Store: d.store, Tokens: tokens, Scheme: scheme,
 		RateLimit: cfg.RateLimit, RateBurst: cfg.RateBurst, Version: Version, Logger: d.log,
-	})
+		AuditKeys: cfg.AuditKeys,
+	}
+	if cfg.AuditLog != "" {
+		d.audit, err = os.OpenFile(cfg.AuditLog, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("opening the audit log: %w", err)
+		}
+		scfg.Audit = d.audit
+	}
+	d.srv, err = server.New(scfg)
 	if err != nil {
 		return nil, err
 	}
@@ -148,11 +162,43 @@ func Start(cfg *config.Config, logger *slog.Logger) (*Daemon, error) {
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(d.log.Handler(), slog.LevelWarn),
 	}
+	if cfg.PprofListen != "" {
+		if err := d.startPprof(cfg.PprofListen); err != nil {
+			return nil, err
+		}
+	}
 	d.rep.Start()
 	go func() { d.serveErr <- d.http.Serve(d.ln) }()
 	d.log.Info("node started", "client", d.ln.Addr().String(), "raft", d.tr.Addr(), "tls", serverTLS != nil, "applied", d.store.Applied())
 	ok = true
 	return d, nil
+}
+
+// startPprof serves the profiling handlers on their own listener, so they are
+// never reachable through the client API port.
+func (d *Daemon) startPprof(addr string) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listening for pprof: %w", err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	d.pprofLn = ln
+	d.pprofSrv = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = d.pprofSrv.Serve(ln) }()
+	return nil
+}
+
+// PprofAddr returns the profiling listener's address, or "" when disabled.
+func (d *Daemon) PprofAddr() string {
+	if d.pprofLn == nil {
+		return ""
+	}
+	return d.pprofLn.Addr().String()
 }
 
 // ClientAddr returns the address the HTTP API listens on.
@@ -179,6 +225,9 @@ func (d *Daemon) Stop(ctx context.Context) {
 			}
 			cancel()
 		}
+		if d.pprofSrv != nil {
+			_ = d.pprofSrv.Close()
+		}
 		if d.srv != nil {
 			d.srv.Close()
 		}
@@ -194,6 +243,9 @@ func (d *Daemon) Stop(ctx context.Context) {
 			if err := d.store.Close(); err != nil {
 				d.log.Warn("closing store", "err", err)
 			}
+		}
+		if d.audit != nil {
+			_ = d.audit.Close()
 		}
 		d.log.Info("node stopped")
 	})

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"sort"
 	"strconv"
@@ -68,6 +69,14 @@ type Config struct {
 	RateBurst int     `json:"rate_burst,omitempty"`
 
 	LogLevel string `json:"log_level,omitempty"`
+
+	// AuditLog is a file that receives one JSON line per state-changing or
+	// administrative request. It never contains keys or values unless
+	// AuditKeys is set.
+	AuditLog  string `json:"audit_log,omitempty"`
+	AuditKeys bool   `json:"audit_keys,omitempty"`
+	// PprofListen exposes Go profiling endpoints on this loopback address.
+	PprofListen string `json:"pprof_listen,omitempty"`
 }
 
 // Default returns a configuration with defaults filled in.
@@ -166,6 +175,9 @@ func (c *Config) BindFlags(fs *flag.FlagSet) (peers, tokens *string) {
 	fs.Float64Var(&c.RateLimit, "rate-limit", c.RateLimit, "requests per second per client address (0 = unlimited)")
 	fs.IntVar(&c.RateBurst, "rate-burst", c.RateBurst, "rate limiter burst size")
 	fs.StringVar(&c.LogLevel, "log-level", c.LogLevel, "debug, info, warn or error")
+	fs.StringVar(&c.AuditLog, "audit-log", c.AuditLog, "append an audit trail of writes and admin actions to this file")
+	fs.BoolVar(&c.AuditKeys, "audit-keys", c.AuditKeys, "include request paths (and so keys) in the audit log")
+	fs.StringVar(&c.PprofListen, "pprof-listen", c.PprofListen, "serve Go profiling endpoints on this loopback address")
 	return peers, tokens
 }
 
@@ -256,6 +268,14 @@ func (c *Config) Validate() error {
 		if len(tok) < 8 {
 			add("tokens must be at least 8 characters")
 			break
+		}
+	}
+	if c.PprofListen != "" {
+		host, _, err := net.SplitHostPort(c.PprofListen)
+		if err != nil {
+			add("pprof listen address %q: %v", c.PprofListen, err)
+		} else if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			add("pprof listen address %q is not loopback: profiling endpoints must not be reachable from the network", c.PprofListen)
 		}
 	}
 	switch strings.ToLower(c.LogLevel) {

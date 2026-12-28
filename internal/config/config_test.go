@@ -172,3 +172,20 @@ func TestTickInterval(t *testing.T) {
 		t.Fatal("tick interval wrong")
 	}
 }
+
+func TestPprofMustBeLoopback(t *testing.T) {
+	for _, ok := range []string{"", "127.0.0.1:6060", "localhost:6060", "[::1]:6060"} {
+		c := valid()
+		c.PprofListen = ok
+		if err := c.Validate(); err != nil {
+			t.Errorf("%q rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"0.0.0.0:6060", "10.1.2.3:6060", ":6060", "example.com:6060", "garbage"} {
+		c := valid()
+		c.PprofListen = bad
+		if err := c.Validate(); err == nil {
+			t.Errorf("%q accepted: profiling endpoints must not be network reachable", bad)
+		}
+	}
+}
