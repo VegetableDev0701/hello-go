@@ -1,0 +1,40 @@
+# A three-node cluster on one machine:   docker compose up --build
+# Talk to it with:                        docker compose exec kv1 kvctl status
+#
+# Ports 8001-8003 on the host reach each node's client API. Change the token
+# before exposing this beyond localhost.
+x-node: &node
+  build: .
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/kvctl", "-endpoints", "127.0.0.1:8000", "-timeout", "3s", "status"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+
+x-peers: &peers "1=kv1:7000@kv1:8000,2=kv2:7000@kv2:8000,3=kv3:7000@kv3:8000"
+
+services:
+  kv1:
+    <<: *node
+    command: ["-id", "1", "-data-dir", "/data", "-listen-client", "0.0.0.0:8000", "-listen-raft", "0.0.0.0:7000", "-advertise-client", "kv1:8000", "-advertise-raft", "kv1:7000", "-peers", *peers, "-tokens", "change-me-now:admin"]
+    environment: {KV_TOKEN: change-me-now}
+    ports: ["8001:8000"]
+    volumes: ["kv1-data:/data"]
+  kv2:
+    <<: *node
+    command: ["-id", "2", "-data-dir", "/data", "-listen-client", "0.0.0.0:8000", "-listen-raft", "0.0.0.0:7000", "-advertise-client", "kv2:8000", "-advertise-raft", "kv2:7000", "-peers", *peers, "-tokens", "change-me-now:admin"]
+    environment: {KV_TOKEN: change-me-now}
+    ports: ["8002:8000"]
+    volumes: ["kv2-data:/data"]
+  kv3:
+    <<: *node
+    command: ["-id", "3", "-data-dir", "/data", "-listen-client", "0.0.0.0:8000", "-listen-raft", "0.0.0.0:7000", "-advertise-client", "kv3:8000", "-advertise-raft", "kv3:7000", "-peers", *peers, "-tokens", "change-me-now:admin"]
+    environment: {KV_TOKEN: change-me-now}
+    ports: ["8003:8000"]
+    volumes: ["kv3-data:/data"]
+
+volumes:
+  kv1-data:
+  kv2-data:
+  kv3-data:
