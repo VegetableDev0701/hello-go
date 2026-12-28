@@ -158,6 +158,9 @@ func New(cfg Config) (*Server, error) {
 	})
 	r.NewGaugeFunc("kv_lsm_flushes_total", "Memtable flushes.", func() float64 { return float64(cfg.Store.Stats().LSM.Flushes) })
 	r.NewGaugeFunc("kv_lsm_compactions_total", "Compactions run.", func() float64 { return float64(cfg.Store.Stats().LSM.Compactions) })
+	r.NewGaugeFunc("kv_block_cache_hits_total", "Block cache hits.", func() float64 { return float64(cfg.Store.Stats().LSM.CacheHits) })
+	r.NewGaugeFunc("kv_block_cache_misses_total", "Block cache misses.", func() float64 { return float64(cfg.Store.Stats().LSM.CacheMisses) })
+	r.NewGaugeFunc("kv_block_cache_bytes", "Bytes held by the block cache.", func() float64 { return float64(cfg.Store.Stats().LSM.CacheBytes) })
 	r.NewGaugeFunc("kv_lsm_bytes", "Bytes in sstables.", func() float64 {
 		var n int64
 		for _, b := range cfg.Store.Stats().LSM.LevelBytes {
