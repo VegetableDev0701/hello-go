@@ -396,3 +396,14 @@ func TestEmptyKeyAndUnknownRoutes(t *testing.T) {
 		t.Fatalf("wrong method: %d", r.code)
 	}
 }
+
+func TestRedirectUsesConfiguredScheme(t *testing.T) {
+	c := newCluster(t, 3, func(cfg *Config) { cfg.Scheme = "https" })
+	l := c.waitLeader()
+	f := c.follower()
+	r := c.req("PUT", f.url("/v1/kv/k"), []byte("v"), nil)
+	want := "https://" + l.ts.Listener.Addr().String() + "/v1/kv/k"
+	if r.code != http.StatusTemporaryRedirect || r.header.Get("Location") != want {
+		t.Fatalf("code %d, Location %q, want %q", r.code, r.header.Get("Location"), want)
+	}
+}

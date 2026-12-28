@@ -73,8 +73,10 @@ type Config struct {
 	// Heartbeat is the keep-alive period of watch streams. Default 15s.
 	Heartbeat time.Duration
 	Version   string
-	Logger    *slog.Logger
-	Registry  *metrics.Registry
+	// Scheme is "http" or "https"; it builds the leader URLs in redirects.
+	Scheme   string
+	Logger   *slog.Logger
+	Registry *metrics.Registry
 	// Now supplies timestamps for commands. Default time.Now.
 	Now func() time.Time
 }
@@ -106,6 +108,9 @@ func (c *Config) fill() {
 	}
 	if c.Version == "" {
 		c.Version = "dev"
+	}
+	if c.Scheme == "" {
+		c.Scheme = "http"
 	}
 }
 
@@ -361,7 +366,7 @@ func (s *Server) failure(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &nl):
 		if nl.LeaderAddr != "" {
-			loc := "http://" + nl.LeaderAddr + r.URL.RequestURI()
+			loc := s.cfg.Scheme + "://" + nl.LeaderAddr + r.URL.RequestURI()
 			w.Header().Set("Location", loc)
 			writeError(w, http.StatusTemporaryRedirect, api.CodeNotLeader, "this node is not the leader", nl.LeaderAddr)
 			return
