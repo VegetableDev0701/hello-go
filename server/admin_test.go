@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -171,5 +172,37 @@ func TestSweeperKeepsTheClockMoving(t *testing.T) {
 func TestNewRequiresReplicaAndStore(t *testing.T) {
 	if _, err := New(Config{}); err == nil {
 		t.Fatal("empty config accepted")
+	}
+}
+
+func TestCompactEndpoint(t *testing.T) {
+	c := newCluster(t, 3, nil)
+	l := c.waitLeader()
+	for i := 0; i < 200; i++ {
+		c.put(l, "k"+strings.Repeat("x", i%7)+fmt.Sprint(i), strings.Repeat("v", 200), "")
+	}
+	r := c.req("POST", l.url("/v1/admin/compact"), nil, nil)
+	var out api.CompactResponse
+	r.json(t, &out)
+	if r.code != 200 || out.LSMBytes <= 0 || len(out.LSMFiles) == 0 {
+		t.Fatalf("compact: %d %+v", r.code, out)
+	}
+	// Everything compacted into the deepest level, and the data is intact.
+	if g := c.get(l, "k"+fmt.Sprint(0), ""); g.code != 200 {
+		t.Fatalf("read after compaction: %d", g.code)
+	}
+	if r := c.req("GET", l.url("/v1/admin/compact"), nil, nil); r.code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET on a POST endpoint: %d", r.code)
+	}
+}
+
+func TestCompactNeedsAdminRole(t *testing.T) {
+	c := authedCluster(t)
+	l := c.waitLeader()
+	if r := c.req("POST", l.url("/v1/admin/compact"), nil, bearer("writer")); r.code != http.StatusForbidden {
+		t.Fatalf("writer: %d", r.code)
+	}
+	if r := c.req("POST", l.url("/v1/admin/compact"), nil, bearer("boss")); r.code != 200 {
+		t.Fatalf("admin: %d", r.code)
 	}
 }
