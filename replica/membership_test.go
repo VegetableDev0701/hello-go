@@ -14,19 +14,19 @@ func TestAddMemberJoinsAndCatchesUp(t *testing.T) {
 		g.propose(fmt.Sprintf("pre%d=1", i))
 	}
 	// Node 4 knows the existing members and itself.
-	g.peers[4] = "node-4"
+	g.peers[4] = memberOf(4)
 	g.sms[4] = newSM()
 	g.start(4)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := g.leader().AddMember(ctx, 4, "node-4"); err != nil {
+	if err := g.leader().AddMember(ctx, 4, memberOf(4)); err != nil {
 		t.Fatal(err)
 	}
 	_ = l
 	g.propose("post=1")
 	g.converged(41)
 	st, _ := g.leader().Status(ctx)
-	if len(st.Peers) != 4 || st.Addrs[4] != "node-4" {
+	if len(st.Peers) != 4 || st.Addrs[4] != memberOf(4) {
 		t.Fatalf("membership after add: %+v %+v", st.Peers, st.Addrs)
 	}
 }
@@ -64,12 +64,12 @@ func TestRemoveMember(t *testing.T) {
 func TestMembershipSurvivesRestart(t *testing.T) {
 	g := newGroup(t, 3, nil)
 	g.waitLeader()
-	g.peers[4] = "node-4"
+	g.peers[4] = memberOf(4)
 	g.sms[4] = newSM()
 	g.start(4)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := g.leader().AddMember(ctx, 4, "node-4"); err != nil {
+	if err := g.leader().AddMember(ctx, 4, memberOf(4)); err != nil {
 		t.Fatal(err)
 	}
 	g.propose("x=1")
@@ -78,7 +78,7 @@ func TestMembershipSurvivesRestart(t *testing.T) {
 		g.stop(id)
 	}
 	// Restart with a stale peer list: the persisted membership must win.
-	g.peers = map[uint64]string{1: "node-1"}
+	g.peers = map[uint64]Member{1: memberOf(1)}
 	for _, id := range g.ids() {
 		g.start(id)
 	}

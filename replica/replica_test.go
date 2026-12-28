@@ -46,7 +46,7 @@ func TestProposeOnFollowerReturnsLeaderHint(t *testing.T) {
 		_, err := f.Propose(ctx, []byte("x=1"))
 		cancel()
 		var nl *NotLeaderError
-		if !errors.As(err, &nl) || nl.LeaderID != l.ID() || nl.LeaderAddr != g.peers[l.ID()] {
+		if !errors.As(err, &nl) || nl.LeaderID != l.ID() || nl.LeaderAddr != g.peers[l.ID()].ClientAddr {
 			t.Fatalf("follower %d: err = %v", id, err)
 		}
 	}
@@ -325,7 +325,7 @@ func TestStateMachineAheadOfLogIsRejected(t *testing.T) {
 	net := transport.NewNetwork(1)
 	sm := newSM()
 	sm.applied = 99 // claims to be far ahead of an empty log
-	_, err := New(Config{ID: 1, Dir: t.TempDir(), Transport: net.Endpoint(1), SM: sm, Peers: map[uint64]string{1: "a"}})
+	_, err := New(Config{ID: 1, Dir: t.TempDir(), Transport: net.Endpoint(1), SM: sm, Peers: map[uint64]Member{1: {RaftAddr: "a"}}})
 	if err == nil {
 		t.Fatal("a state machine ahead of the log was accepted")
 	}
@@ -333,7 +333,7 @@ func TestStateMachineAheadOfLogIsRejected(t *testing.T) {
 
 func TestStopBeforeStart(t *testing.T) {
 	net := transport.NewNetwork(1)
-	r, err := New(Config{ID: 1, Dir: t.TempDir(), Transport: net.Endpoint(1), SM: newSM(), Peers: map[uint64]string{1: "a"}})
+	r, err := New(Config{ID: 1, Dir: t.TempDir(), Transport: net.Endpoint(1), SM: newSM(), Peers: map[uint64]Member{1: {RaftAddr: "a"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,4 +345,21 @@ func TestStopBeforeStart(t *testing.T) {
 		t.Fatal("Stop hung on a replica that never started")
 	}
 	r.Start() // must be harmless after Stop
+}
+
+func TestMemberEncoding(t *testing.T) {
+	m := Member{RaftAddr: "10.0.0.1:7000", ClientAddr: "10.0.0.1:8000"}
+	if got := decodeMember(m.encode()); got != m {
+		t.Fatalf("round trip: %+v", got)
+	}
+	// A bare string is taken as the Raft address.
+	if got := decodeMember([]byte("host:7000")); got.RaftAddr != "host:7000" || got.ClientAddr != "" {
+		t.Fatalf("bare form: %+v", got)
+	}
+	if got := decodeMember([]byte("{not json")); got.RaftAddr != "{not json" {
+		t.Fatalf("garbage form: %+v", got)
+	}
+	if got := decodeMember(nil); got != (Member{}) {
+		t.Fatalf("empty form: %+v", got)
+	}
 }

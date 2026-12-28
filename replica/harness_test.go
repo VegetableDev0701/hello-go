@@ -105,7 +105,7 @@ type group struct {
 	t     *testing.T
 	net   *transport.Network
 	root  string
-	peers map[uint64]string
+	peers map[uint64]Member
 	sms   map[uint64]*memSM
 	reps  map[uint64]*Replica
 	opts  func(*Config)
@@ -115,10 +115,10 @@ func newGroup(t *testing.T, n int, opts func(*Config)) *group {
 	t.Helper()
 	g := &group{
 		t: t, net: transport.NewNetwork(1), root: t.TempDir(),
-		peers: map[uint64]string{}, sms: map[uint64]*memSM{}, reps: map[uint64]*Replica{}, opts: opts,
+		peers: map[uint64]Member{}, sms: map[uint64]*memSM{}, reps: map[uint64]*Replica{}, opts: opts,
 	}
 	for i := 1; i <= n; i++ {
-		g.peers[uint64(i)] = fmt.Sprintf("node-%d", i)
+		g.peers[uint64(i)] = memberOf(i)
 	}
 	for id := range g.peers {
 		g.sms[id] = newSM()
@@ -285,4 +285,8 @@ func (g *group) converged(want int) {
 			g.t.Fatalf("node %d and node %d applied different command sequences:\n%v\n%v", id, refID, got, ref)
 		}
 	}
+}
+
+func memberOf(i int) Member {
+	return Member{RaftAddr: fmt.Sprintf("node-%d", i), ClientAddr: fmt.Sprintf("client-%d", i)}
 }

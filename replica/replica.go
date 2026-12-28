@@ -23,6 +23,27 @@ import (
 	"github.com/VegetableDev0701/hello-go/transport"
 )
 
+// Member is the addresses of one group member: where peers reach it for Raft
+// traffic and where clients reach its API.
+type Member struct {
+	RaftAddr   string `json:"raft"`
+	ClientAddr string `json:"client"`
+}
+
+func (m Member) encode() []byte {
+	b, _ := json.Marshal(m)
+	return b
+}
+
+// decodeMember accepts the JSON form, or a bare string for the Raft address.
+func decodeMember(b []byte) Member {
+	var m Member
+	if len(b) > 0 && b[0] == '{' && json.Unmarshal(b, &m) == nil {
+		return m
+	}
+	return Member{RaftAddr: string(b)}
+}
+
 // StateMachine is the replicated application. All calls come from the
 // replica's single apply goroutine, never concurrently.
 type StateMachine interface {
@@ -48,7 +69,8 @@ var (
 
 // NotLeaderError reports where the leader is, when known.
 type NotLeaderError struct {
-	LeaderID   uint64
+	LeaderID uint64
+	// LeaderAddr is the leader's client API address.
 	LeaderAddr string
 }
 
@@ -64,9 +86,9 @@ type Config struct {
 	ID uint64
 	// Dir holds the Raft journal, snapshots and the membership file.
 	Dir string
-	// Peers maps node id to address for the initial members, self included.
+	// Peers maps node id to addresses for the initial members, self included.
 	// Ignored once the node has persisted its own membership.
-	Peers map[uint64]string
+	Peers map[uint64]Member
 	// Transport carries Raft messages. The replica installs its handler.
 	Transport transport.Transport
 	SM        StateMachine
@@ -157,7 +179,7 @@ type Replica struct {
 	nextReadID  uint64
 	applied     uint64
 	snapIndex   uint64
-	addrs       map[uint64]string
+	addrs       map[uint64]Member
 	addrMu      sync.RWMutex // guards addrs for readers outside the run loop
 	removedOnce sync.Once
 
@@ -193,8 +215,8 @@ func New(cfg Config) (*Replica, error) {
 		return nil, err
 	}
 	if len(addrs) == 0 {
-		for id, a := range cfg.Peers {
-			addrs[id] = a
+		for id, m := range cfg.Peers {
+			addrs[id] = m
 		}
 		addrs[cfg.ID] = cfg.Peers[cfg.ID]
 	}
@@ -244,9 +266,9 @@ func New(cfg Config) (*Replica, error) {
 		applied: applied, snapIndex: snap.Index, addrs: addrs,
 	}
 	r.appliedA.Store(applied)
-	for id, a := range addrs {
+	for id, m := range addrs {
 		if id != cfg.ID {
-			r.tr.AddPeer(id, a)
+			r.tr.AddPeer(id, m.RaftAddr)
 		}
 	}
 	r.tr.SetHandler(func(m raft.Message) {
@@ -307,13 +329,21 @@ func (r *Replica) AppliedIndex() uint64 { return r.appliedA.Load() }
 
 func (r *Replica) notLeader() error {
 	id := r.lead.Load()
-	return &NotLeaderError{LeaderID: id, LeaderAddr: r.addrOf(id)}
+	return &NotLeaderError{LeaderID: id, LeaderAddr: r.memberOf(id).ClientAddr}
 }
 
-func (r *Replica) addrOf(id uint64) string {
+func (r *Replica) memberOf(id uint64) Member {
 	r.addrMu.RLock()
 	defer r.addrMu.RUnlock()
 	return r.addrs[id]
+}
+
+// Member returns the addresses recorded for a node.
+func (r *Replica) Member(id uint64) (Member, bool) {
+	r.addrMu.RLock()
+	defer r.addrMu.RUnlock()
+	m, ok := r.addrs[id]
+	return m, ok
 }
 
 // Propose replicates cmd and returns the state machine's result once the
@@ -384,7 +414,7 @@ func (r *Replica) callAdmin(ctx context.Context, f func() error) error {
 // Status describes the replica for operators and tests.
 type Status struct {
 	raft.Status
-	Addrs map[uint64]string
+	Addrs map[uint64]Member
 }
 
 // Status returns a consistent snapshot of the node.
@@ -392,9 +422,9 @@ func (r *Replica) Status(ctx context.Context) (Status, error) {
 	var out Status
 	err := r.callAdmin(ctx, func() error {
 		out.Status = r.node.Status()
-		out.Addrs = map[uint64]string{}
-		for id, a := range r.addrs {
-			out.Addrs[id] = a
+		out.Addrs = map[uint64]Member{}
+		for id, m := range r.addrs {
+			out.Addrs[id] = m
 		}
 		return nil
 	})
@@ -402,8 +432,8 @@ func (r *Replica) Status(ctx context.Context) (Status, error) {
 }
 
 // AddMember adds a voting member and waits for the change to be applied.
-func (r *Replica) AddMember(ctx context.Context, id uint64, addr string) error {
-	return r.changeMembers(ctx, raft.ConfChange{Type: raft.ConfAddNode, NodeID: id, Context: []byte(addr)})
+func (r *Replica) AddMember(ctx context.Context, id uint64, m Member) error {
+	return r.changeMembers(ctx, raft.ConfChange{Type: raft.ConfAddNode, NodeID: id, Context: m.encode()})
 }
 
 // RemoveMember removes a voting member and waits for the change to be applied.
@@ -535,7 +565,8 @@ func (r *Replica) proposeConf(p *proposal) {
 
 func (r *Replica) mapProposeErr(err error) error {
 	if errors.Is(err, raft.ErrNotLeader) {
-		return &NotLeaderError{LeaderID: r.node.Status().Lead, LeaderAddr: r.addrs[r.node.Status().Lead]}
+		lead := r.node.Status().Lead
+		return &NotLeaderError{LeaderID: lead, LeaderAddr: r.addrs[lead].ClientAddr}
 	}
 	return err
 }
@@ -670,7 +701,7 @@ func (r *Replica) applyMembership(cc raft.ConfChange) {
 	r.addrMu.Lock()
 	switch cc.Type {
 	case raft.ConfAddNode:
-		r.addrs[cc.NodeID] = string(cc.Context)
+		r.addrs[cc.NodeID] = decodeMember(cc.Context)
 	case raft.ConfRemoveNode:
 		delete(r.addrs, cc.NodeID)
 	}
@@ -678,7 +709,7 @@ func (r *Replica) applyMembership(cc raft.ConfChange) {
 	switch cc.Type {
 	case raft.ConfAddNode:
 		if cc.NodeID != r.cfg.ID {
-			r.tr.AddPeer(cc.NodeID, string(cc.Context))
+			r.tr.AddPeer(cc.NodeID, decodeMember(cc.Context).RaftAddr)
 		}
 	case raft.ConfRemoveNode:
 		if cc.NodeID == r.cfg.ID {
@@ -711,8 +742,8 @@ func (r *Replica) syncMembers(peers []uint64) {
 	_ = r.saveMembers()
 }
 
-func loadMembers(path string) (map[uint64]string, error) {
-	out := map[uint64]string{}
+func loadMembers(path string) (map[uint64]Member, error) {
+	out := map[uint64]Member{}
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return out, nil
@@ -720,7 +751,7 @@ func loadMembers(path string) (map[uint64]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw := map[string]string{}
+	raw := map[string]Member{}
 	if err := json.Unmarshal(b, &raw); err != nil {
 		return nil, fmt.Errorf("replica: members file: %w", err)
 	}
@@ -736,10 +767,10 @@ func loadMembers(path string) (map[uint64]string, error) {
 
 func (r *Replica) saveMembers() error {
 	path := filepath.Join(r.cfg.Dir, "members.json")
-	raw := map[string]string{}
+	raw := map[string]Member{}
 	r.addrMu.RLock()
-	for id, a := range r.addrs {
-		raw[strconv.FormatUint(id, 10)] = a
+	for id, m := range r.addrs {
+		raw[strconv.FormatUint(id, 10)] = m
 	}
 	r.addrMu.RUnlock()
 	b, err := json.MarshalIndent(raw, "", "  ")
