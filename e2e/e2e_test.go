@@ -389,3 +389,74 @@ func TestLockExcludesAcrossProcesses(t *testing.T) {
 		t.Fatalf("the lock was not released: exit %d %s", code, errOut)
 	}
 }
+
+// The membership procedure documented in docs/OPERATIONS.md, run for real:
+// start a fourth process that knows the cluster, add it, then remove another
+// member and watch that member's process shut itself down.
+func TestAddAndRemoveAMemberWithRealProcesses(t *testing.T) {
+	// Warnings are on so the removed node's explanation is visible.
+	c := newProcCluster(t, 3, "-log-level", "warn")
+	c.waitReady(c.endpoints())
+	for i := 0; i < 25; i++ {
+		c.mustCtl(c.endpoints(), "put", fmt.Sprintf("pre%02d", i), "v")
+	}
+
+	// 1. Start the new node. Its -peers lists the cluster plus itself.
+	raft4, client4 := freeAddr(t), freeAddr(t)
+	var peers []string
+	for _, np := range c.nodes {
+		peers = append(peers, fmt.Sprintf("%d=%s@%s", np.id, np.raft, np.client))
+	}
+	peers = append(peers, fmt.Sprintf("4=%s@%s", raft4, client4))
+	n4 := &nodeProc{id: 4, raft: raft4, client: client4, args: []string{
+		"-id", "4", "-data-dir", filepath.Join(c.dir, "node4"), "-listen-raft", raft4, "-listen-client", client4,
+		"-peers", strings.Join(peers, ","), "-cluster-id", "e2e",
+		"-tick-ms", "20", "-election-ticks", "10", "-log-level", "warn", "-snapshot-every", "50",
+	}}
+	c.nodes = append(c.nodes, n4)
+	c.start(n4)
+
+	// 2. Ask the cluster to admit it.
+	out := c.mustCtl(c.endpoints(1, 2, 3), "members", "add", "4", raft4, client4)
+	if !strings.Contains(out, "4\traft="+raft4) {
+		t.Fatalf("members add output:\n%s", out)
+	}
+	deadline := time.Now().Add(40 * time.Second)
+	for {
+		code, got, _ := c.ctl(c.endpoints(4), "", "get", "-serializable", "-n", "pre24")
+		if code == 0 && got == "v" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the new member never caught up\n%s", c.logs())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if list := c.mustCtl(c.endpoints(1, 2, 3), "members"); strings.Count(list, "raft=") != 4 {
+		t.Fatalf("members after the add:\n%s", list)
+	}
+
+	// 3. Remove node 2. Its process must notice and exit cleanly by itself.
+	c.mustCtl(c.endpoints(1, 3, 4), "members", "remove", "2")
+	removed := c.nodes[1]
+	select {
+	case err := <-removed.done:
+		if err != nil {
+			t.Fatalf("the removed node exited with an error: %v\n%s", err, removed.out.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the removed node is still running\n%s", removed.out.String())
+	}
+	if !strings.Contains(removed.out.String(), "removed from the cluster") {
+		t.Fatalf("the removed node did not say why it stopped:\n%s", removed.out.String())
+	}
+
+	// 4. The remaining three keep working and still hold all the data.
+	c.mustCtl(c.endpoints(1, 3, 4), "put", "after-changes", "ok")
+	if got := c.mustCtl(c.endpoints(1, 3, 4), "get", "-n", "pre00"); got != "v" {
+		t.Fatalf("pre00 = %q", got)
+	}
+	if list := c.mustCtl(c.endpoints(1, 3, 4), "members"); strings.Count(list, "raft=") != 3 || strings.Contains(list, "\n2\t") || strings.HasPrefix(list, "2\t") {
+		t.Fatalf("members after the removal:\n%s", list)
+	}
+}
