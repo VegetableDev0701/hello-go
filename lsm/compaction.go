@@ -152,7 +152,7 @@ func (db *DB) runCompaction(c *compaction) error {
 			wPath = filepath.Join(db.dir, "tables", tableFileName(wNum))
 			var err error
 			w, err = sstable.NewWriter(wPath, sstable.WriterOptions{
-				BlockSize: db.opts.BlockSize, ExpectedKeys: expected,
+				BlockSize: db.opts.BlockSize, ExpectedKeys: expected, Compression: db.opts.compression(),
 			})
 			if err != nil {
 				return fail(err)

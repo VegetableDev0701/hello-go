@@ -70,6 +70,7 @@ func (db *DB) flushMem(imm *memtable.SkipList, logNum uint64) error {
 	w, err := sstable.NewWriter(path, sstable.WriterOptions{
 		BlockSize:    db.opts.BlockSize,
 		ExpectedKeys: imm.Len(),
+		Compression:  db.opts.compression(),
 	})
 	if err != nil {
 		return err

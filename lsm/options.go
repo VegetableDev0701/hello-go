@@ -6,6 +6,8 @@ package lsm
 import (
 	"errors"
 	"math"
+
+	"github.com/VegetableDev0701/hello-go/internal/sstable"
 )
 
 // Errors returned by the engine.
@@ -46,6 +48,16 @@ type Options struct {
 	WALSegmentSize int64
 	// DisableAutoCompaction stops background compaction (flushes still run).
 	DisableAutoCompaction bool
+	// DisableCompression stores sstable data blocks uncompressed. By default
+	// blocks are LZ compressed when that saves space.
+	DisableCompression bool
+}
+
+func (o *Options) compression() sstable.Compression {
+	if o.DisableCompression {
+		return sstable.CompressNone
+	}
+	return sstable.CompressLZ
 }
 
 func (o *Options) fill() {
